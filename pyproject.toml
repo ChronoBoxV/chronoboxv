@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "chronoboxv-community"
+version = "2.10.1"
+description = "ChronoBoxV Community Edition — Local-first free WeChat 4.x database decryption, read-only archive browsing, full-text search, analytics, and multi-format export."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.30.0",
+    "pydantic>=2.7.0",
+    "cryptography>=43.0.0",
+    "zstandard>=0.22.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0.0", "httpx>=0.27.0"]
+
+[tool.setuptools.packages.find]
+where = ["src"]

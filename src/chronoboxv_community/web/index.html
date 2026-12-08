@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ChronoBoxV Community — 本地只读微信数据分析</title>
+<style>
+:root{--bg:#f4f7f5;--surface:#ffffff;--border:#dfe7e2;--ink:#14261e;--muted:#64786d;--accent:#06a85a;--accent-soft:#e8f8ef;--radius:12px}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.6 system-ui,-apple-system,"Segoe UI",sans-serif}
+.topbar{height:56px;padding:0 20px;background:var(--surface);border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;gap:12px}
+.brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:15px}
+.pill{padding:3px 10px;border-radius:999px;font-size:11px;font-weight:600;background:var(--accent-soft);color:var(--accent)}
+.tabs{display:flex;gap:6px}.tabs button{border:1px solid transparent;background:transparent;padding:7px 14px;border-radius:8px;cursor:pointer;font-weight:600;color:var(--muted)}
+.tabs button.active{background:var(--accent-soft);color:var(--accent);border-color:#bfe8d1}
+.layout{display:grid;grid-template-columns:280px 1fr;height:calc(100vh - 56px)}
+aside{background:var(--surface);border-right:1px solid var(--border);display:flex;flex-direction:column;min-height:0}
+.side-head{padding:12px;border-bottom:1px solid var(--border);display:grid;gap:8px}
+select,input,button.btn{font:inherit;padding:8px 10px;border-radius:8px;border:1px solid var(--border);background:#fff;color:var(--ink)}
+button.btn{cursor:pointer;font-weight:600}button.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.session-list{overflow:auto;flex:1;padding:6px}
+.session-item{padding:10px 12px;border-radius:8px;cursor:pointer;margin-bottom:4px;border:1px solid transparent}
+.session-item:hover{background:#f3f7f5}.session-item.active{background:var(--accent-soft);border-color:#bfe8d1}
+.session-name{font-weight:600;font-size:13px}.session-sub{font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+main{overflow:auto;padding:20px;min-height:0}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:18px;margin-bottom:16px}
+.toolbar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;margin-bottom:14px}
+.msg-list{display:flex;flex-direction:column;gap:10px}
+.msg{max-width:76%;display:flex;flex-direction:column}.msg.sent{align-self:flex-end;align-items:flex-end}
+.msg-meta{font-size:11px;color:var(--muted);margin-bottom:2px}
+.msg-bubble{padding:8px 12px;border-radius:10px;background:#fff;border:1px solid var(--border);white-space:pre-wrap;word-break:break-word}
+.msg.sent .msg-bubble{background:#dbf8e6;border-color:#b3e6c8}
+.stats-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin-bottom:16px}
+.stat-box{background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:14px}
+.stat-box small{color:var(--muted);display:block;font-size:12px}.stat-box strong{font-size:22px;color:var(--accent)}
+.heat-grid{display:grid;grid-template-columns:40px repeat(24,1fr);gap:3px;font-size:10px;align-items:center}
+.heat-cell{height:18px;border-radius:3px;background:#edf3ef}
+.kw-wrap{display:flex;flex-wrap:wrap;gap:6px}.kw{padding:4px 10px;border-radius:999px;background:var(--accent-soft);color:var(--ink);font-size:12px}
+.empty{padding:40px;text-align:center;color:var(--muted)}
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">ChronoBoxV <span class="pill">开源免费 · 纯本地只读分析</span></div>
+  <div class="tabs">
+    <button class="active" data-tab="chat">聊天与导出</button>
+    <button data-tab="search">全文搜索</button>
+    <button data-tab="analytics">统计与热力图</button>
+    <button data-tab="sns">朋友圈只读</button>
+    <button data-tab="decrypt">本地解密</button>
+  </div>
+</header>
+<div class="layout">
+  <aside>
+    <div class="side-head">
+      <select id="accountSelect"></select>
+      <input id="sessionFilter" placeholder="筛选会话名称或账号...">
+    </div>
+    <div id="sessionList" class="session-list"><div class="empty">加载本地账号中...</div></div>
+  </aside>
+  <main id="mainView"></main>
+</div>
+<script>
+let state = { accounts: [], account: '', sessions: [], activeUser: '', tab: 'chat' };
+const el = id => document.getElementById(id);
+async function api(path, opts) {
+  const res = await fetch(path, opts);
+  if (!res.ok) throw new Error(await res.text());
+  return res.json();
+}
+async function loadAccounts() {
+  const data = await api('/api/accounts');
+  state.accounts = data.accounts || [];
+  const sel = el('accountSelect');
+  sel.innerHTML = state.accounts.length
+    ? state.accounts.map(a => `<option value="${a.account}">${a.account} (${a.messageDbCount} 库)</option>`).join('')
+    : '<option value="">暂无已解密账号（请先点击「本地解密」）</option>';
+  state.account = state.accounts[0]?.account || '';
+  if (state.account) await loadSessions();
+  else renderMain();
+}
+async function loadSessions() {
+  const kw = el('sessionFilter').value.trim();
+  const data = await api(`/api/sessions?account=${encodeURIComponent(state.account)}&keyword=${encodeURIComponent(kw)}`);
+  state.sessions = data.sessions || [];
+  if (!state.activeUser && state.sessions.length) state.activeUser = state.sessions[0].username;
+  el('sessionList').innerHTML = state.sessions.length
+    ? state.sessions.map(s => `<div class="session-item ${s.username===state.activeUser?'active':''}" data-u="${s.username}"><div class="session-name">${escapeHtml(s.displayName)}</div><div class="session-sub">${escapeHtml(s.summary || s.username)}</div></div>`).join('')
+    : '<div class="empty">暂无会话</div>';
+  el('sessionList').querySelectorAll('.session-item').forEach(node => {
+    node.onclick = () => { state.activeUser = node.dataset.u; loadSessions(); renderMain(); };
+  });
+  renderMain();
+}
+function escapeHtml(s){return String(s||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
+async function renderMain() {
+  const view = el('mainView');
+  if (state.tab === 'decrypt') {
+    view.innerHTML = `<div class="card"><h3>本地微信 4.x 数据库解密（纯 Python SQLCipher4）</h3>
+      <p style="color:var(--muted)">所有解密均在本机完成，源数据库绝不修改，输出明文 SQLite 到本地 output/databases。</p>
+      <div style="display:grid;gap:10px;max-width:600px">
+        <button class="btn" id="btnDetect">自动检测本机微信目录</button>
+        <pre id="detectOut" style="background:#f5f8f6;padding:10px;border-radius:8px;overflow:auto;display:none"></pre>
+        <input id="decDir" placeholder="输入 db_storage 目录路径">
+        <input id="decKey" placeholder="输入 64 位十六进制数据库密钥">
+        <input id="decAcct" placeholder="账号名称（可选，默认取上级目录名）">
+        <button class="btn primary" id="btnDecrypt">开始本地解密</button>
+        <pre id="decOut" style="background:#f5f8f6;padding:10px;border-radius:8px;overflow:auto;display:none"></pre>
+      </div></div>`;
+    el('btnDetect').onclick = async () => {
+      const r = await api('/api/detect');
+      el('detectOut').style.display = 'block';
+      el('detectOut').textContent = JSON.stringify(r, null, 2);
+    };
+    el('btnDecrypt').onclick = async () => {
+      el('decOut').style.display = 'block';
+      el('decOut').textContent = '解密中，请稍候...';
+      try {
+        const r = await api('/api/decrypt', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ db_storage_dir: el('decDir').value, key_hex: el('decKey').value, account_name: el('decAcct').value || null }) });
+        el('decOut').textContent = JSON.stringify(r, null, 2);
+        await loadAccounts();
+      } catch (e) { el('decOut').textContent = String(e); }
+    };
+    return;
+  }
+  if (!state.account) {
+    view.innerHTML = '<div class="card"><div class="empty">当前目录未检测到已解密的本地数据库。你可以将解密后的账号目录放入 <code>output/databases/&lt;account&gt;/</code>，或切换到「本地解密」页执行本地解密。</div></div>';
+    return;
+  }
+  if (state.tab === 'chat') {
+    if (!state.activeUser) { view.innerHTML = '<div class="empty">请在左侧选择一个会话</div>'; return; }
+    const data = await api(`/api/messages?account=${encodeURIComponent(state.account)}&username=${encodeURIComponent(state.activeUser)}&limit=100&order=asc`);
+    const exp = fmt => `/api/export/${fmt}?account=${encodeURIComponent(state.account)}&username=${encodeURIComponent(state.activeUser)}`;
+    view.innerHTML = `<div class="card"><div class="toolbar"><strong>${escapeHtml(state.activeUser)}（共 ${data.total} 条）</strong>
+      <div style="display:flex;gap:6px;flex-wrap:wrap">
+        <a class="btn" href="${exp('html')}">导出 HTML</a><a class="btn" href="${exp('xlsx')}">导出 Excel</a>
+        <a class="btn" href="${exp('json')}">JSON</a><a class="btn" href="${exp('csv')}">CSV</a><a class="btn" href="${exp('txt')}">TXT</a>
+      </div></div>
+      <div class="msg-list">${data.messages.map(m => `<div class="msg ${m.isSent?'sent':''}"><div class="msg-meta">${escapeHtml(m.createTimeIso)} · ${escapeHtml(m.typeLabel)}</div><div class="msg-bubble">${escapeHtml(m.content)}</div></div>`).join('') || '<div class="empty">暂无消息</div>'}</div></div>`;
+  } else if (state.tab === 'search') {
+    view.innerHTML = `<div class="card"><div class="toolbar"><input id="qInput" style="flex:1" placeholder="输入关键词全文检索所有本地聊天记录..."><button class="btn primary" id="qBtn">搜索</button></div><div id="qRes"></div></div>`;
+    el('qBtn').onclick = async () => {
+      const q = el('qInput').value.trim(); if (!q) return;
+      const r = await api(`/api/search?account=${encodeURIComponent(state.account)}&q=${encodeURIComponent(q)}`);
+      el('qRes').innerHTML = `<p style="color:var(--muted)">命中 ${r.total} 条</p>` + r.hits.map(h => `<div class="card" style="padding:10px"><strong>${escapeHtml(h.displayName)}</strong> <small style="color:var(--muted)">${escapeHtml(h.createTimeIso)}</small><div>${escapeHtml(h.content)}</div></div>`).join('');
+    };
+  } else if (state.tab === 'analytics') {
+    view.innerHTML = '<div class="empty">正在统计本地消息数据...</div>';
+    const r = await api(`/api/analytics/overview?account=${encodeURIComponent(state.account)}`);
+    const maxH = Math.max(1, ...r.weekdayHourHeatmap.flat());
+    const days = ['周一','周二','周三','周四','周五','周六','周日'];
+    const heatRows = r.weekdayHourHeatmap.map((row, di) => `<div>${days[di]}</div>` + row.map((v, h) => `<div class="heat-cell" title="${days[di]} ${h}:00 · ${v}条" style="background:rgba(6,168,90,${v ? (0.15 + 0.85 * v / maxH).toFixed(2) : 0.06})"></div>`).join('')).join('');
+    view.innerHTML = `<div class="stats-grid">
+      <div class="stat-box"><small>总消息数</small><strong>${r.totalMessages}</strong></div>
+      <div class="stat-box"><small>我发出 / 收到</small><strong>${r.sentMessages} / ${r.receivedMessages}</strong></div>
+      <div class="stat-box"><small>活跃天数</small><strong>${r.activeDays}</strong></div>
+      <div class="stat-box"><small>会话数</small><strong>${r.conversationCount}</strong></div>
+    </div>
+    <div class="card"><h3>7 × 24 聊天活跃热力图</h3><div class="heat-grid">${heatRows}</div></div>
+    <div class="card"><h3>最常联系 Top 15</h3>${r.topContacts.map(c => `<div style="display:flex;justify-content:space-between;padding:4px 0;border-bottom:1px solid #f0f4f1"><span>${escapeHtml(c.displayName)}</span><strong>${c.count}</strong></div>`).join('')}</div>
+    <div class="card"><h3>高频词云 Top 30</h3><div class="kw-wrap">${r.topKeywords.map(k => `<span class="kw">${escapeHtml(k.word)} (${k.count})</span>`).join('')}</div></div>`;
+  } else if (state.tab === 'sns') {
+    const r = await api(`/api/sns/timeline?account=${encodeURIComponent(state.account)}`);
+    view.innerHTML = `<div class="card"><h3>朋友圈本地只读时间线（共 ${r.total} 条）</h3>${r.posts.map(p => `<div class="card" style="padding:12px"><strong>${escapeHtml(p.displayName)}</strong> <small style="color:var(--muted)">${escapeHtml(p.createTimeIso)}</small><p>${escapeHtml(p.content)}</p></div>`).join('') || '<div class="empty">暂无 sns.db 数据</div>'}</div>`;
+  }
+}
+document.querySelectorAll('.tabs button').forEach(btn => {
+  btn.onclick = () => {
+    document.querySelectorAll('.tabs button').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active'); state.tab = btn.dataset.tab; renderMain();
+  };
+});
+el('accountSelect').onchange = e => { state.account = e.target.value; state.activeUser = ''; loadSessions(); };
+el('sessionFilter').oninput = () => loadSessions();
+loadAccounts();
+</script>
+</body>
+</html>
